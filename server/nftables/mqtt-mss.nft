@@ -1,6 +1,6 @@
 # MSS chico para los clientes MQTT de la LAN (el ESP32 del acuario). El server anuncia
-# MSS 536 en el SYN-ACK del puerto 1883, asi el cliente nunca le manda segmentos TCP de mas
-# de 536 bytes. Con alguien entre el ESP32 y el router las tramas grandes (~1,5 KB) no pasan
+# MSS 320 en el SYN-ACK del puerto 1883, asi el cliente nunca le manda segmentos TCP de mas
+# de 320 bytes. Con alguien entre el ESP32 y el router las tramas grandes (~1,5 KB) no pasan
 # y las chicas si: un segmento grande trabado frenaba todo lo que venia atras (incluido el
 # keepalive) y el broker cortaba cada 46 s. Solo cambia lo que el cliente manda al broker.
 # Tabla propia: no toca las reglas de Docker, Tailscale ni mqtt_funnel.
@@ -9,6 +9,8 @@ delete table ip mqtt_mss
 table ip mqtt_mss {
 	chain output {
 		type filter hook output priority mangle; policy accept;
-		ip daddr 192.168.0.0/16 tcp sport 1883 tcp flags syn,ack / syn,ack counter tcp option maxseg size set 536
+		ip daddr 192.168.0.0/16 tcp sport 1883 tcp flags syn,ack / syn,ack counter tcp option maxseg size set 320
 	}
 }
+# 320 y no 536: con ping desde el server (29/11, 11b, 15 dBm) se pierden ~3 % de 56 B, ~9 % de
+# 500 B (picos de 70 %) y ~30 % de 1400 B. 320 deja el info (~304 B) en un solo segmento.

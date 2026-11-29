@@ -1,6 +1,6 @@
 # /etc/systemd/system/mqtt-mss.service
 [Unit]
-Description=MSS 536 para los clientes MQTT de la LAN (nftables)
+Description=MSS 320 para los clientes MQTT de la LAN (nftables)
 After=network-pre.target
 Before=mosquitto.service
 

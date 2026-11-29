@@ -38,10 +38,10 @@ repo, en la PC del usuario, y en `include/secrets.h` (ignorado por git).
   `/etc/nftables.d/mqtt-funnel.nft` (copia en [nftables/mqtt-funnel.nft](nftables/mqtt-funnel.nft)),
   que corta las conexiones nuevas a 127.0.0.1:1884 que pasen de 30 por minuto (con ráfaga de 20).
   Usa una tabla propia, así que no toca las reglas de Docker ni las de Tailscale.
-- **MSS 536 para la LAN** (`mqtt-mss.service`, habilitado, copia en
+- **MSS 320 para la LAN** (`mqtt-mss.service`, habilitado, copia en
   [nftables/mqtt-mss.service](nftables/mqtt-mss.service)): carga `/etc/nftables.d/mqtt-mss.nft`
   (copia en [nftables/mqtt-mss.nft](nftables/mqtt-mss.nft)). En el SYN-ACK del puerto 1883 hacia
-  la LAN el server anuncia MSS 536, así el ESP32 nunca le manda segmentos TCP de más de 536 bytes.
+  la LAN el server anuncia MSS 320, así el ESP32 nunca le manda segmentos TCP de más de 320 bytes (con 536 los de ~500 B todavía perdían ~9 %, con picos de 70 %).
   Con alguien entre el ESP32 y el router, las tramas de ~1,5 KB no pasan y las chicas sí: un
   segmento grande trabado frenaba todo lo que venía atrás y el broker cortaba cada 46 s. Solo vale
   para conexiones nuevas. Se ve con `sudo nft list table ip mqtt_mss` (el contador cuenta los
