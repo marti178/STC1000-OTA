@@ -73,6 +73,25 @@
   Segunda tanda (23/11 17:33-18:01, 13/14/15 alternados): pings grandes perdidos en promedio 13 dBm 12-15 %, 14 dBm 1-5 %, 15 dBm 1-7 %; chicos 0-4 % y ningun corte en todas. 15 dBm ya no da el "no conecta" del 21/11. Queda en 15 dBm (guardado).
 - v1.2.7: `TX` hasta 20 dBm (maximo del chip), con la misma red de seguridad a 13 dBm.
 - v1.2.8: `TX` vuelve a tope 15 dBm. Prueba del 23/11 19:08-19:22: 15 dBm 0 % chicos y 0-8 % grandes; 17 dBm y 20 dBm pierden el 100 % al instante (sin reinicio: no es la fuente, es la placa/antena con potencia alta) y la prueba vuelve sola a 15 a los 2 min. Queda en 15 dBm.
+- **Revisión del 29/11.** Cortes de MQTT por día: 4 (25/11), 41, 52 y 111 (28/11).
+  - **Patrón:** en las rachas el broker corta cada 46 s exactos y el ESP32 reconecta en el mismo segundo, hasta 40 veces seguidas. El WiFi sigue asociado, con RSSI −59 a −72.
+  - **Cuándo:** según el usuario, solo cuando está entre el ESP32 y el router con el celular o la notebook.
+  - **Hipótesis:** el CONNECT (chico) pasa, pero la ráfaga de ~3 KB del conectar se juntaba en segmentos TCP de 1436 B que no pasan; todo lo que venía atrás quedaba trabado, incluido el keepalive.
+  - **El autocurado empeoraba las cosas.** A los 3 cortes soltaba el WiFi y el saludo WPA tardaba hasta 193 s en volver. Los salvavidas habían dejado guardados **13 dBm y b/g/n**.
+  - **Dos cortes largos con el equipo enchufado:** 27/11 22:19-02:50 y 28/11 03:58-13:17. Causa desconocida: el log de 24 KB ya no los tenía.
+  - **El server está en la banda de 5 GHz**, así que no compite con el ESP32. Su enlace: −62 dBm, VHT-MCS 7.
+  - **Debate Codex / Antigravity** sobre el tema: coinciden con lo de v1.2.9. Lo que propusieron y se descartó:
+    - apagar el historial periódico: lo usan el server y la app;
+    - sacar todo reinicio automático.
+- v1.2.9: menos tráfico grande y sin autocurado.
+  - **Al conectar, solo lo chico:** `estado`, `firmware`, `subscribe`, valores y salidas. El `info` sale 20 s después y el `historial` 1 min después.
+  - **Sin descubrimiento de Home Assistant**, ~1 KB en cada conexión que no usaba nadie (los retenidos se borraron del broker).
+  - **`setNoDelay(true)`** después de cada `connect()`.
+  - **Sin autocurado por cortes de MQTT:** no suelta el WiFi ni recalibra. Último recurso: reinicio simple si en 60 min no hubo ninguna conexión de 3 min o más.
+  - **A los 10 min sin WiFi** sigue recalibrando y reiniciando, pero **ya no guarda 13 dBm ni b/g/n**. Desde el 3.er reinicio seguido, los arranques impares prueban b/g/n sin guardarlo.
+  - **Log de 64 KB por archivo**, menos repetitivo en rachas y cortes largos. `LOG <bytes> <saltear>` pagina hacia atrás.
+  - **`info` lleva `proto`.**
+  - **En el server:** `mqtt-mss.service` (MSS 536 en el SYN-ACK del 1883 hacia la LAN) e `iw`.
 - **Router: 2,4 GHz del canal 1 (6 vecinos) al 11, 20 MHz** (2026-11-21).
 - **Diagnóstico 220 V / acuario (2026-11-21):**
   - Con v1.1.9 a 220 V en la mesa no asociaba (AUTH_EXPIRE, 4WAY_HANDSHAKE_TIMEOUT); por USB
@@ -87,7 +106,7 @@
   - Hipótesis abiertas (segunda opinión): ruido del equipo del acuario (driver de luces, bomba)
     por aire o por la línea; armado que desafina la antena (cables, sonda en el agua); bobinas de
     los relés colgando del 5V alimentado al revés por el LDO.
-- **En el equipo: v1.2.6, instalado en el acuario, 15 dBm, 802.11b.** Noche del 21 al 22 en 802.11b: 11 h sin un corte del MQTT (01:42 a 12:47), ping 0,2-0,5 % de pérdida por hora. Los únicos cortes y reinicios fueron por pedir el LOG. El frío estuvo prendido toda la noche y la temperatura no bajó de 29 °C (revisar el equipo de frío). (Antes, v1.1.3 con 8,5 dBm:) Prueba de relés (2026-11-21 01:05-01:12):
+- **En el equipo: v1.2.9 (29/11), instalado en el acuario, 15 dBm, 802.11b; en el server, MSS 536.** Noche del 21 al 22 en 802.11b: 11 h sin un corte del MQTT (01:42 a 12:47), ping 0,2-0,5 % de pérdida por hora. Los únicos cortes y reinicios fueron por pedir el LOG. El frío estuvo prendido toda la noche y la temperatura no bajó de 29 °C (revisar el equipo de frío). (Antes, v1.1.3 con 8,5 dBm:) Prueba de relés (2026-11-21 01:05-01:12):
   ~6 conmutaciones sin reinicios ni cortes del MQTT; el ping tiene cortes de 1 a 5 s (hasta 22 s)
   al conmutar. El OTA a 1.1.3 se hizo con un relé conmutando y volvió solo tras reiniciar.
 - Antes (v1.0.6, en banco): **en la LAN, publicando.** OTA automático verificado dos veces

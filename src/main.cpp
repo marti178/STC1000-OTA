@@ -25,9 +25,9 @@
 //  stc1000/comando      ENTRADA: CHECK (buscar version nueva), OTA (forzar), REBOOT, MATRIZ
 //  stc1000/salidas      JSON {"calor":"on|parpadea|off","frio":...} segun LEDs Heat/Cool (retenido)
 //                       comando "TX <dBm>": potencia WiFi (se guarda en la flash)
-//  stc1000/log          respuesta a LOG: ultimas ~6 KB del log persistente (LOGBORRAR lo borra)
+//  stc1000/log          respuesta a LOG: ultimas ~6 KB del log persistente (LOGBORRAR lo borra);
+//                       "LOG <bytes> <saltear>" pagina hacia atras
 //  stc1000/diag         respuesta a MATRIZ: por mil de cada par activo (5 tandas de 1 s)
-//  + autodescubrimiento de Home Assistant (homeassistant/sensor/...)
 //
 // CONFIGURACION (WiFi y MQTT): se guarda en la flash del ESP32 (NVS), que el OTA
 // no borra. Asi el firmware que compila GitHub NO lleva ninguna clave.
@@ -137,8 +137,9 @@ struct Lectura {
 // Eventos importantes en /log.txt (particion spiffs, LittleFS). Sobrevive a reinicios y
 // cortes de luz. Al pasar LOG_MAX bytes se rota a /log1.txt (se guardan los dos).
 // Se lee con "log" por serie o con el comando LOG por MQTT (topico <prefijo>/log).
-// Pocas escrituras por hora: no gasta la flash.
-const size_t LOG_MAX = 24 * 1024;
+// Pocas escrituras por hora: no gasta la flash. 64 KB por archivo (128 KB en total): con
+// 24 KB no alcanzaba para ver un corte largo de la noche (la particion tiene ~1,3 MB).
+const size_t LOG_MAX = 64 * 1024;
 bool     logOk = false;
 uint32_t numArranque = 0;
 
@@ -204,20 +205,47 @@ static void iniciarLog() {
             logOk ? "" : " (sin LittleFS)");
 }
 
-// Ultimos 'maxBytes' del log (incluye el final de log1 si hace falta)
-static String leerLog(size_t maxBytes) {
-  String out;
+// 'maxBytes' del log (log1 + log, en ese orden) que terminan 'saltear' bytes antes del final:
+// saltear = 0 da lo ultimo; con saltear se pagina hacia atras. Lee solo ese pedazo de los
+// archivos (seek), sin cargar el log entero en RAM. En 'total' deja el tamano de todo el log.
+static String leerLog(size_t maxBytes, size_t saltear = 0, size_t* total = nullptr) {
+  if (total) *total = 0;
   if (!logOk) return "sin log";
   const char* archivos[2] = {"/log1.txt", "/log.txt"};
+  size_t tam[2] = {0, 0};
   for (int k = 0; k < 2; k++) {
     if (!LittleFS.exists(archivos[k])) continue;
     File f = LittleFS.open(archivos[k], FILE_READ);
-    if (!f) continue;
-    out += f.readString();
-    f.close();
+    if (f) { tam[k] = f.size(); f.close(); }
   }
-  if (out.length() > maxBytes) {
-    out = out.substring(out.length() - maxBytes);
+  size_t todo = tam[0] + tam[1];
+  if (total) *total = todo;
+  if (saltear >= todo) return "";
+  size_t fin = todo - saltear;
+  size_t ini = fin > maxBytes ? fin - maxBytes : 0;
+  String out;
+  out.reserve(fin - ini + 1);
+  size_t base = 0;
+  for (int k = 0; k < 2; k++) {
+    size_t a = max(ini, base), b = min(fin, base + tam[k]);
+    if (a < b) {
+      File f = LittleFS.open(archivos[k], FILE_READ);
+      if (f && f.seek(a - base)) {
+        char buf[257];
+        size_t falta = b - a;
+        while (falta) {
+          size_t n = f.read((uint8_t*)buf, min(falta, sizeof(buf) - 1));
+          if (!n) break;
+          buf[n] = 0;
+          out += buf;
+          falta -= n;
+        }
+      }
+      if (f) f.close();
+    }
+    base += tam[k];
+  }
+  if (ini > 0) {   // empezar en una linea entera
     int nl = out.indexOf('\n');
     if (nl >= 0) out = out.substring(nl + 1);
   }
@@ -616,16 +644,26 @@ uint32_t esperaMqtt = 2000;       // backoff exponencial, hasta 60 s
 uint32_t reconexionesWifi = 0, reconexionesMqtt = 0;
 bool     publicoAlgo = false;     // para confirmar un firmware nuevo
 
-// Autocurado de la radio. A 220 V se vio que, despues de un reinicio por software
-// (ej. el del OTA), la radio puede quedar mala: conecta al broker y a los ~45 s se
-// corta por keepalive, una y otra vez; cortando la alimentacion se arreglaba.
-// Cortes "rapidos" seguidos (menos de 3 min conectado):
-//   3 -> rehacer la conexion WiFi de cero
-//   6 -> borrar la calibracion de la radio guardada en NVS y reiniciar (calibra de cero)
+// Cortes "rapidos" seguidos (menos de 3 min conectado): solo se cuentan para el log y el info.
+// Hasta v1.2.8, a los 3 se rehacia el WiFi y a los 6 se borraba la calibracion y se reiniciaba
+// (pensado para la radio "mala" tras un reinicio a 220 V). En el acuario las rachas de cortes
+// cada 46 s pasan con alguien entre el ESP32 y el router: el WiFi sigue asociado y lo chico
+// pasa, pero lo grande no. Soltar el WiFi lo empeoraba (el saludo WPA tardaba hasta 3 min).
+// Ahora solo se reintenta el MQTT, y como ultimo recurso se reinicia (sin borrar la
+// calibracion) si en SIN_MQTT_ESTABLE_MS no hubo ninguna conexion de CORTE_RAPIDO_MS o mas.
 const uint32_t CORTE_RAPIDO_MS = 3UL * 60 * 1000;
+const uint32_t SIN_MQTT_ESTABLE_MS = 60UL * 60 * 1000;
 uint32_t tConexionMqtt = 0;
+uint32_t tMqttEstable = 0;        // ultima vez que el MQTT llevaba CORTE_RAPIDO_MS conectado
 bool     mqttEstabaConectado = false;
 uint8_t  cortesRapidos = 0;
+
+// Lo grande (info, historial) se manda un rato despues de conectar, no en la rafaga inicial:
+// con el enlace justo, un segmento TCP grande que no pasa traba todo lo que viene atras
+// (incluido el keepalive) y el broker corta a los 45 s.
+const uint32_t HIST_TRAS_CONECTAR_MS = 60UL * 1000;
+
+static bool anotarCorteMqtt() { return cortesRapidos <= 5 || cortesRapidos % 10 == 0; }
 
 String   pubTexto;                // ultimo display publicado
 float    pubTemp = NAN;           // ultima temperatura publicada
@@ -640,8 +678,9 @@ char     cmdBuf[32];
 
 const uint32_t REINICIO_SIN_WIFI_MS = 10UL * 60 * 1000;  // 10 min sin WiFi -> reinicio
 // Reinicios seguidos por 10 min sin WiFi (se guarda en la flash y vuelve a 0 al conectar el
-// MQTT). Solo despues de varios seguidos se abandona el modo guardado: un modo guardado ya
-// paso la prueba de 3 min, y los cortes largos suelen ser interferencia, no el modo.
+// MQTT). Desde el tercero seguido, los arranques impares prueban b/g/n SIN guardarlo (el modo
+// guardado ya paso la prueba de 3 min y los cortes largos suelen ser interferencia). Hasta
+// v1.2.8 se guardaban b/g/n y 13 dBm, y el equipo quedaba degradado para siempre.
 const uint8_t REINICIOS_PARA_BGN = 3;
 uint8_t reiniciosSinWifi = 0;
 
@@ -689,26 +728,11 @@ const uint32_t REPUBLICAR_MS        = 60UL * 1000;       // re-publicar aunque n
 const uint32_t LATIDO_MS            = 20UL * 1000;       // info + "online": senal de vida para la app
 const uint32_t LECTURA_VIEJA_MS     = 30UL * 1000;       // sin lectura estable -> "sin lectura"
 
-static void publicarDescubrimientoHA() {
-  String dev = "\"dev\":{\"ids\":[\"" + clientId + "\"],\"name\":\"STC-1000\",\"mf\":\"XDHY\","
-               "\"mdl\":\"STC-1000 clon (espia ESP32-C3)\",\"sw\":\"" FIRMWARE_VERSION "\"}";
-  String avty = "\"avty_t\":\"" + tEstado + "\"";
+// (Hasta v1.2.8 se publicaba aca el descubrimiento de Home Assistant: ~1 KB en cada conexion
+// que no usaba nadie. Se saco en v1.2.9.)
 
-  String cfgTemp = "{\"name\":\"Temperatura\",\"uniq_id\":\"" + clientId + "_temp\","
-                   "\"stat_t\":\"" + tTemp + "\",\"unit_of_meas\":\"\xC2\xB0" "C\","
-                   "\"dev_cla\":\"temperature\",\"stat_cla\":\"measurement\"," + avty + "," + dev + "}";
-  mqtt.publish(("homeassistant/sensor/" + clientId + "_temp/config").c_str(), cfgTemp.c_str(), true);
-
-  String cfgDisp = "{\"name\":\"Display\",\"uniq_id\":\"" + clientId + "_display\","
-                   "\"stat_t\":\"" + tDisplay + "\",\"icon\":\"mdi:numeric\"," + avty + "," + dev + "}";
-  mqtt.publish(("homeassistant/sensor/" + clientId + "_display/config").c_str(), cfgDisp.c_str(), true);
-
-  String cfgRssi = "{\"name\":\"WiFi RSSI\",\"uniq_id\":\"" + clientId + "_rssi\","
-                   "\"stat_t\":\"" + tInfo + "\",\"val_tpl\":\"{{ value_json.rssi }}\","
-                   "\"unit_of_meas\":\"dBm\",\"dev_cla\":\"signal_strength\",\"ent_cat\":\"diagnostic\","
-                   + avty + "," + dev + "}";
-  mqtt.publish(("homeassistant/sensor/" + clientId + "_rssi/config").c_str(), cfgRssi.c_str(), true);
-}
+extern uint8_t protoActual;                 // definidos mas abajo (prueba de protocolo)
+static const char* nombreProto(uint8_t p);
 
 static void publicarInfo() {
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"rssi\":" + String(WiFi.RSSI()) +
@@ -719,6 +743,7 @@ static void publicarInfo() {
              ",\"desconocidos\":\"" + (hayEstable ? estable.desconocidos : String("")) + "\"" +
              ",\"indicador\":" + (hayEstable && estable.indicador ? "true" : "false") +
              ",\"tx_dbm\":" + String(cfg.txCuartos / 4.0f, 2) +
+             ",\"proto\":\"" + nombreProto(protoActual) + "\"" +
              ",\"cortes_rapidos\":" + String(cortesRapidos) +
              ",\"leds\":{";
   bool primero = true;
@@ -811,20 +836,24 @@ static void conectarMqtt() {
     ? mqtt.connect(clientId.c_str(), cfg.mqttUser.c_str(), cfg.mqttPass.c_str(), tEstado.c_str(), 1, true, "offline")
     : mqtt.connect(clientId.c_str(), tEstado.c_str(), 1, true, "offline");
   if (ok) {
-    logEvento("MQTT: conectado");
+    if (anotarCorteMqtt()) logEvento("MQTT: conectado");
     reconexionesMqtt++;
     tConexionMqtt = millis();
     mqttEstabaConectado = true;
     if (reiniciosSinWifi) guardarReiniciosSinWifi(0);
     esperaMqtt = 2000;
+    // Sin Nagle: cada publish sale en su propio segmento y no se juntan en uno de 1436 B.
+    // Va despues de connect(): cada conexion abre un socket nuevo.
+    if (!tls) wifiClient.setNoDelay(true);
+    // Al conectar, solo lo chico. El info sale con el latido (LATIDO_MS) y el historial
+    // HIST_TRAS_CONECTAR_MS despues, si la conexion sigue.
     mqtt.publish(tEstado.c_str(), "online", true);
     mqtt.publish(tFirmware.c_str(), FIRMWARE_VERSION, true);
     mqtt.subscribe(tComando.c_str(), 1);
-    publicarDescubrimientoHA();
-    publicarInfo();
     publicarValores(true);
     publicarSalidas(true);
-    publicarHistorial();
+    tPubInfo = millis();
+    histNuevo = histLen > 0;
   } else {
     // estado 4/5 = usuario o clave incorrectos / no autorizado
     Serial.printf("MQTT: fallo (estado %d), reintento en %lu s\n", mqtt.state(),
@@ -1095,9 +1124,10 @@ static void publicarMatriz() {
 // grande trababa el socket; WiFiClient reintenta ~10 s por escritura y 4 pedazos de 1,5 KB
 // pasaban los 30 s del watchdog (3 reinicios la noche del 21/11, siempre justo tras un LOG).
 // Ahora: 400 bytes, se alimenta el watchdog entre pedazos y se corta al primer fallo.
-static void publicarLog(unsigned bytes) {
+static void publicarLog(unsigned bytes, unsigned saltear = 0) {
   if (!mqtt.connected()) return;
-  String l = leerLog(bytes);
+  size_t total = 0;
+  String l = leerLog(bytes, saltear, &total);
   String t = cfg.prefijo + "/log";
   uint32_t t0 = millis();
   for (unsigned i = 0; i < l.length(); i += 400) {
@@ -1112,13 +1142,15 @@ static void publicarLog(unsigned bytes) {
     mqtt.loop();
     delay(100);
   }
-  mqtt.publish(t.c_str(), "--- fin del log ---");
+  char fin[96];
+  snprintf(fin, sizeof(fin), "--- fin del log (salteados %u de %u bytes desde el final) ---",
+           saltear, (unsigned)total);
+  mqtt.publish(t.c_str(), fin);
 }
 
 // Prueba de potencia (comando TX)
 const float    TX_MIN_DBM  = 8.5f;    // con menos el router no escucha bien al ESP32
 const float    TX_MAX_DBM  = 15.0f;   // 14-15 dBm andan mejor que 13; con 17 y 20 esta placa pierde el 100 % (23/11)
-const float    TX_SEGURO_DBM = 13.0f; // probado estable (23/11); a esto vuelve si con mas se queda sin WiFi
 const uint32_t TX_PRUEBA_MS = 2UL * 60 * 1000;
 bool     txEnPrueba = false;
 uint8_t  txAnterior = TX_CUARTOS_DBM;
@@ -1218,7 +1250,14 @@ static void ejecutarComando(String c) {
   if (comandoVencido(c)) return;
   if (c == "MATRIZ") publicarMatriz();
   else if (c == "LOG") publicarLog(6000);
-  else if (c.startsWith("LOG ")) publicarLog(constrain(c.substring(4).toInt(), 200, 12000));
+  else if (c.startsWith("LOG ")) {
+    // "LOG <bytes>" o "LOG <bytes> <saltear>": saltear = bytes desde el final (para ir atras)
+    String a = c.substring(4);
+    a.trim();
+    int sp = a.indexOf(' ');
+    long saltear = sp > 0 ? a.substring(sp + 1).toInt() : 0;
+    publicarLog(constrain(a.toInt(), 200, 12000), (unsigned)constrain(saltear, 0L, 1000000L));
+  }
   else if (c == "LOGBORRAR") {
     if (logOk) { LittleFS.remove("/log.txt"); LittleFS.remove("/log1.txt"); }
     logEvento("log borrado por comando");
@@ -1291,25 +1330,21 @@ static void mantenerRed() {
     if (sinRed > REINICIO_SIN_WIFI_MS) {
       uint8_t n = reiniciosSinWifi < 250 ? reiniciosSinWifi + 1 : 250;
       logEvento("WiFi: 10 min sin conexion (vez %u seguida), recalibro la radio y reinicio", n);
-      if (protoActual != PROTO_BGN && n >= REINICIOS_PARA_BGN) {
-        guardarProto(PROTO_BGN);   // tantas veces seguidas: quizas el modo guardado es el problema
-        logEvento("WiFi: vuelvo a 802.11bgn");
-        n = 0;
-      }
+      // TX y protocolo guardados NO se tocan (ver REINICIOS_PARA_BGN): el arranque decide
       guardarReiniciosSinWifi(n);
-      if (cfg.txCuartos > (uint8_t)(TX_SEGURO_DBM * 4)) {
-        cfg.txCuartos = (uint8_t)(TX_SEGURO_DBM * 4);   // por si la potencia alta es el problema
-        guardarConfig();
-        logEvento("TX: vuelvo a %.2f dBm", TX_SEGURO_DBM);
-      }
       esp_phy_erase_cal_data_in_nvs();
       delay(100);
       ESP.restart();
     }
     if (sinRed > tProxRehacerWifi) {
       tProxRehacerWifi += REHACER_WIFI_MS;
-      logEvento("WiFi: %lu s sin conexion, rehago la conexion (estado %d)",
-                (unsigned long)(sinRed / 1000), (int)WiFi.status());
+      // en el log: los 3 primeros intentos de cada corte y despues 1 de cada 4 (~3 min),
+      // para que un corte largo no llene el log
+      uint32_t intento = sinRed / REHACER_WIFI_MS;
+      bool anotar = intento <= 3 || intento % 4 == 0;
+      if (anotar)
+        logEvento("WiFi: %lu s sin conexion, rehago la conexion (estado %d)",
+                  (unsigned long)(sinRed / 1000), (int)WiFi.status());
       WiFi.disconnect(false, false);
       delay(300);
       // Con que senal se ve al router desde aca: separa "senal debil" (RSSI bajo) de
@@ -1318,9 +1353,11 @@ static void mantenerRed() {
       if (n > 0) {
         int mejor = 0;
         for (int i = 1; i < n; i++) if (WiFi.RSSI(i) > WiFi.RSSI(mejor)) mejor = i;
-        logEvento("WiFi: veo al router con RSSI %d dBm (canal %d, %d AP con ese nombre), TX %.2f dBm",
-                  (int)WiFi.RSSI(mejor), (int)WiFi.channel(mejor), n, cfg.txCuartos / 4.0f);
-      } else {
+        if (anotar)
+          logEvento("WiFi: veo al router con RSSI %d dBm (canal %d, %d AP con ese nombre), TX %.2f dBm, 802.11%s",
+                    (int)WiFi.RSSI(mejor), (int)WiFi.channel(mejor), n, cfg.txCuartos / 4.0f,
+                    nombreProto(protoActual));
+      } else if (anotar) {
         logEvento("WiFi: el escaneo no encontro al router (resultado %d)", n);
       }
       WiFi.scanDelete();
@@ -1343,32 +1380,22 @@ static void mantenerRed() {
   if (mqttEstabaConectado && !mqtt.connected()) {
     mqttEstabaConectado = false;
     if (tFinOta && millis() - tFinOta < 90000) { /* corte por el OTA: no cuenta */ }
-    else if (millis() - tConexionMqtt < CORTE_RAPIDO_MS) cortesRapidos++;
+    else if (millis() - tConexionMqtt < CORTE_RAPIDO_MS) { if (cortesRapidos < 255) cortesRapidos++; }
     else cortesRapidos = 0;
-    logEvento("MQTT: se corto tras %lu s (estado %d, cortes rapidos seguidos %u, WiFi %s, RSSI %d, "
-              "calor %s, frio %s)",
-              (unsigned long)((millis() - tConexionMqtt) / 1000), mqtt.state(), cortesRapidos,
-              WiFi.status() == WL_CONNECTED ? "ok" : "caido", WiFi.RSSI(),
-              auxEstado(IDX_HEAT), auxEstado(IDX_COOL));
-    if (cortesRapidos >= 6) {
-      logEvento("Radio: 6 cortes rapidos, borro la calibracion y reinicio");
-      esp_phy_erase_cal_data_in_nvs();
-      delay(200);
-      ESP.restart();
-    }
-    if (cortesRapidos == 3) {
-      logEvento("Radio: 3 cortes rapidos, rehago la conexion WiFi");
-      WiFi.disconnect(false, false);
-      delay(500);
-      WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str());
-      WiFi.setTxPower((wifi_power_t)cfg.txCuartos);
-      return;
-    }
+    // en una racha larga: los 5 primeros cortes y despues 1 de cada 10 (el broker los tiene todos)
+    if (anotarCorteMqtt())
+      logEvento("MQTT: se corto tras %lu s (estado %d, cortes rapidos seguidos %u, WiFi %s, RSSI %d, "
+                "calor %s, frio %s)",
+                (unsigned long)((millis() - tConexionMqtt) / 1000), mqtt.state(), cortesRapidos,
+                WiFi.status() == WL_CONNECTED ? "ok" : "caido", WiFi.RSSI(),
+                auxEstado(IDX_HEAT), auxEstado(IDX_COOL));
+    // (sin autocurado: no se suelta el WiFi ni se reinicia por cortes de MQTT; ver CORTE_RAPIDO_MS)
   }
   if (!mqtt.connected()) conectarMqtt();
   if (mqtt.connected()) {
     mqtt.loop();
     procesarComandoMqtt();
+    if (millis() - tConexionMqtt >= CORTE_RAPIDO_MS) tMqttEstable = millis();
     if (millis() - tPubInfo > LATIDO_MS) {
       // re-afirmar "online": si hubo toma de sesion, el will del cliente viejo puede
       // llegar despues del "online" nuevo y dejar "offline" retenido
@@ -1378,7 +1405,14 @@ static void mantenerRed() {
     bool republicar = millis() - tPubValores > REPUBLICAR_MS;
     publicarValores(republicar);
     publicarSalidas(republicar);
-    if (histNuevo) publicarHistorial();
+    if (histNuevo && millis() - tConexionMqtt > HIST_TRAS_CONECTAR_MS) publicarHistorial();
+  }
+  // ultimo recurso (con WiFi asociado; sin WiFi manda REINICIO_SIN_WIFI_MS)
+  if (millis() - tMqttEstable > SIN_MQTT_ESTABLE_MS) {
+    logEvento("MQTT: %lu min sin una conexion estable (cortes rapidos seguidos %u), reinicio",
+              (unsigned long)(SIN_MQTT_ESTABLE_MS / 60000), cortesRapidos);
+    delay(100);
+    ESP.restart();
   }
 
   if (firmwarePendiente && publicoAlgo && millis() > CONFIRMAR_TRAS_MS) confirmarFirmware();
@@ -1538,9 +1572,15 @@ void setup() {
     reiniciosSinWifi = pr.getUChar("sinwifi", 0);
     pr.end();
     if (p == WIFI_PROTOCOL_11B || p == (WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G)) {
-      esp_wifi_set_protocol(WIFI_IF_STA, p);
-      protoActual = p;
-      logEvento("WiFi: protocolo guardado 802.11%s", nombreProto(p));
+      if (reiniciosSinWifi >= REINICIOS_PARA_BGN && reiniciosSinWifi % 2 == 1) {
+        // ver REINICIOS_PARA_BGN: este arranque prueba b/g/n, sin guardarlo
+        logEvento("WiFi: %u reinicios seguidos sin WiFi, este arranque prueba 802.11bgn (queda guardado 802.11%s)",
+                  reiniciosSinWifi, nombreProto(p));
+      } else {
+        esp_wifi_set_protocol(WIFI_IF_STA, p);
+        protoActual = p;
+        logEvento("WiFi: protocolo guardado 802.11%s", nombreProto(p));
+      }
     }
   }
   if (cfg.ssid.length()) WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str());

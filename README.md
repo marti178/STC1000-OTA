@@ -55,14 +55,14 @@ Comandos del monitor serie: `s` (estado), `m` (matriz de pares), `r` (captura cr
 | `stc1000/temperatura` | ej. `27.3`, solo si el display muestra un número; si no (LLL, HHH, sin lectura) se publica **vacío** (borra el retenido) | sí |
 | `stc1000/display` | ej. `27.3 C`, `LLL`, `sin lectura` | sí |
 | `stc1000/firmware` | versión | sí |
-| `stc1000/info` | JSON: ip, rssi, uptime, versión, reconexiones, se publica cada **20 s** (latido, junto con `estado` `online`); `tx_dbm`, `cortes_rapidos` (autocurado de la radio), `leds` (LEDs auxiliares prendidos o parpadeando) | sí |
-| `stc1000/historial` | JSON con 24 h, una muestra cada 5 min (lo publica el ESP32) | sí |
+| `stc1000/info` | JSON: ip, rssi, uptime, versión, reconexiones, se publica cada **20 s** (latido, junto con `estado` `online`; el primero, 20 s después de conectar); `tx_dbm`, `proto` (`b`, `bg` o `bgn`), `cortes_rapidos` (cortes de MQTT seguidos con menos de 3 min conectado), `leds` (LEDs auxiliares prendidos o parpadeando) | sí |
+| `stc1000/historial` | JSON con 24 h, una muestra cada 5 min (lo publica el ESP32; tras conectar espera 1 min, para no mandar lo grande en la ráfaga inicial) | sí |
 | `stc1000/historial_largo` | mismo formato, 30 días (lo publica el server, `server/historial/`) | sí |
 | `stc1000/salidas` | JSON `{"calor":"on\|parpadea\|off","frio":...}` según los LEDs Heat y Cool; `parpadea` = esperando la demora del compresor; `{"calor":null,"frio":null}` si la lectura del display está vieja | sí |
 | `stc1000/ota` | avance de la actualización | no |
-| `stc1000/log` | respuesta a `LOG`: últimas ~6 KB del log persistente en la flash (arranques con su motivo, WiFi, MQTT, autocurado, OTA) | no |
+| `stc1000/log` | respuesta a `LOG`: últimas ~6 KB del log persistente en la flash (hasta 128 KB: arranques con su motivo, WiFi, MQTT, OTA); termina con `--- fin del log (salteados S de T bytes desde el final) ---` | no |
 | `stc1000/diag` | respuesta a `MATRIZ`: por mil de cada par del display (5 tandas de 1 s) | no |
-| `stc1000/comando` | entrada: `CHECK`, `OTA`, `REBOOT`, `MATRIZ`, `LOG` (o `LOG <bytes>`, 200 a 12000; por defecto 6000, en pedazos de 400), `LOGBORRAR`, `TX <dBm>` (8,5 a 15; si con más de 13 pasa 10 min sin WiFi vuelve a 13; se guarda solo si el MQTT sigue andando 2 min, si no vuelve a la anterior), `PROTO B`, `PROTO BG` o `PROTO BGN` (modo WiFi a prueba 3 min; si queda estable se guarda; vuelve a BGN recién tras 3 reinicios seguidos por 10 min sin WiFi). Opcional `@<epoch UTC>` al final (ej. `REBOOT@1795219181`): con más de 5 min se ignora | — |
+| `stc1000/comando` | entrada: `CHECK`, `OTA`, `REBOOT`, `MATRIZ`, `LOG` (o `LOG <bytes>`, 200 a 12000; por defecto 6000, en pedazos de 400; `LOG <bytes> <saltear>` trae lo que termina `saltear` bytes antes del final, para ir hacia atrás), `LOGBORRAR`, `TX <dBm>` (8,5 a 15; se guarda solo si el MQTT sigue andando 2 min, si no vuelve a la anterior), `PROTO B`, `PROTO BG` o `PROTO BGN` (modo WiFi a prueba 3 min; si queda estable se guarda; desde el 3.er reinicio seguido por 10 min sin WiFi, los arranques impares prueban BGN sin guardarlo). Opcional `@<epoch UTC>` al final (ej. `REBOOT@1795219181`): con más de 5 min se ignora | — |
 
 `historial`: `{"paso_s":300,"fin":<epoch UTC de la última muestra>,"t":[26.8,27.0,null,...]}`,
 de la más vieja a la más nueva; `null` = sin lectura en ese intervalo.

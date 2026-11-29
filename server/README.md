@@ -38,6 +38,17 @@ repo, en la PC del usuario, y en `include/secrets.h` (ignorado por git).
   `/etc/nftables.d/mqtt-funnel.nft` (copia en [nftables/mqtt-funnel.nft](nftables/mqtt-funnel.nft)),
   que corta las conexiones nuevas a 127.0.0.1:1884 que pasen de 30 por minuto (con ráfaga de 20).
   Usa una tabla propia, así que no toca las reglas de Docker ni las de Tailscale.
+- **MSS 536 para la LAN** (`mqtt-mss.service`, habilitado, copia en
+  [nftables/mqtt-mss.service](nftables/mqtt-mss.service)): carga `/etc/nftables.d/mqtt-mss.nft`
+  (copia en [nftables/mqtt-mss.nft](nftables/mqtt-mss.nft)). En el SYN-ACK del puerto 1883 hacia
+  la LAN el server anuncia MSS 536, así el ESP32 nunca le manda segmentos TCP de más de 536 bytes.
+  Con alguien entre el ESP32 y el router, las tramas de ~1,5 KB no pasan y las chicas sí: un
+  segmento grande trabado frenaba todo lo que venía atrás y el broker cortaba cada 46 s. Solo vale
+  para conexiones nuevas. Se ve con `sudo nft list table ip mqtt_mss` (el contador cuenta los
+  SYN-ACK tocados).
+- **`iw`** (paquete de Debian), para mirar el WiFi del server: `/usr/sbin/iw dev wlp0s12f0 link`
+  y `station dump` (señal, tasa, reintentos). El server está en la banda de 5 GHz; el ESP32, en la
+  de 2,4 GHz: no compiten por el aire.
 - **Historial largo** (`stc1000-historial.service`, habilitado): ver [más abajo](#historial-largo-30-días).
 - **Actualizaciones automáticas** (`unattended-upgrades`): todos los días instala las de Debian
   (seguridad y versión estable) y las de Tailscale. Docker queda afuera a propósito, porque
@@ -49,7 +60,7 @@ repo, en la PC del usuario, y en `include/secrets.h` (ignorado por git).
 
 | Usuario | Quién | Por dónde | Puede publicar | Puede leer |
 |---|---|---|---|---|
-| `stc1000` | ESP32 | solo 1883 (LAN/Tailscale) | `stc1000/` + `estado`, `temperatura`, `display`, `info`, `firmware`, `historial`, `salidas`, `ota`, `diag`, `log`, `comando` (un retenido vacío para borrar el comando ya ejecutado); `homeassistant/#` | solo `stc1000/comando` |
+| `stc1000` | ESP32 | solo 1883 (LAN/Tailscale) | `stc1000/` + `estado`, `temperatura`, `display`, `info`, `firmware`, `historial`, `salidas`, `ota`, `diag`, `log`, `comando` (un retenido vacío para borrar el comando ya ejecutado); `homeassistant/#` (sin uso desde v1.2.9) | solo `stc1000/comando` |
 | `celular` | App Android | 1883 y Funnel (8443) | solo `stc1000/comando` | `stc1000/#` |
 | `historial` | Servicio `stc1000-historial` (en el server) | 1883 (localhost) | solo `stc1000/historial_largo` | solo `stc1000/historial` |
 
