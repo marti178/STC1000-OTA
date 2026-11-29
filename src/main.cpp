@@ -1172,6 +1172,10 @@ static const char* nombreProto(uint8_t p) {
 }
 
 static void aplicarProto(uint8_t p) {
+  // Antes de soltar el WiFi, dar tiempo a que salga el retenido vacio que borra el comando
+  // (procesarComandoMqtt): si no llega al broker, al reconectar vuelve el mismo PROTO y se
+  // repite en bucle (visto con v1.2.9: 10 vueltas en 30 s)
+  for (int i = 0; i < 5; i++) { mqtt.loop(); delay(100); }
   WiFi.disconnect(false, false);
   delay(300);
   esp_err_t r = esp_wifi_set_protocol(WIFI_IF_STA, p);

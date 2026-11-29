@@ -92,6 +92,9 @@
   - **Log de 64 KB por archivo**, menos repetitivo en rachas y cortes largos. `LOG <bytes> <saltear>` pagina hacia atrás.
   - **`info` lleva `proto`.**
   - **En el server:** `mqtt-mss.service` (MSS 536 en el SYN-ACK del 1883 hacia la LAN) e `iw`.
+  - **Verificado el 29/11.** El OTA de 1.2.8 a 1.2.9 tardó 27 s. El SYN-ACK sale con `mss 536` y el segmento más grande del ESP32 pasó de 869 a 304 bytes. Con `PROTO B` y `TX 15` quedaron guardados 11b y 15 dBm.
+  - **Monitor por minuto** en `/var/tmp/stc_mon/mon.log` del server, 72 h, sin claves. Registra pings al router y al ESP32 de 56, 500 y 1400 bytes, timeouts del broker y el WiFi del server.
+- v1.2.10: `PROTO` espera 0,5 s antes de soltar el WiFi. Si no, el retenido vacío que borra el comando no llegaba al broker; al reconectar volvía el mismo `PROTO` y se repetía en bucle (10 vueltas en 30 s con v1.2.9).
 - **Router: 2,4 GHz del canal 1 (6 vecinos) al 11, 20 MHz** (2026-11-21).
 - **Diagnóstico 220 V / acuario (2026-11-21):**
   - Con v1.1.9 a 220 V en la mesa no asociaba (AUTH_EXPIRE, 4WAY_HANDSHAKE_TIMEOUT); por USB
@@ -106,7 +109,7 @@
   - Hipótesis abiertas (segunda opinión): ruido del equipo del acuario (driver de luces, bomba)
     por aire o por la línea; armado que desafina la antena (cables, sonda en el agua); bobinas de
     los relés colgando del 5V alimentado al revés por el LDO.
-- **En el equipo: v1.2.9 (29/11), instalado en el acuario, 15 dBm, 802.11b; en el server, MSS 536.** Noche del 21 al 22 en 802.11b: 11 h sin un corte del MQTT (01:42 a 12:47), ping 0,2-0,5 % de pérdida por hora. Los únicos cortes y reinicios fueron por pedir el LOG. El frío estuvo prendido toda la noche y la temperatura no bajó de 29 °C (revisar el equipo de frío). (Antes, v1.1.3 con 8,5 dBm:) Prueba de relés (2026-11-21 01:05-01:12):
+- **En el equipo: v1.2.10 (29/11), instalado en el acuario, 15 dBm, 802.11b; en el server, MSS 536.** Noche del 21 al 22 en 802.11b: 11 h sin un corte del MQTT (01:42 a 12:47), ping 0,2-0,5 % de pérdida por hora. Los únicos cortes y reinicios fueron por pedir el LOG. El frío estuvo prendido toda la noche y la temperatura no bajó de 29 °C (revisar el equipo de frío). (Antes, v1.1.3 con 8,5 dBm:) Prueba de relés (2026-11-21 01:05-01:12):
   ~6 conmutaciones sin reinicios ni cortes del MQTT; el ping tiene cortes de 1 a 5 s (hasta 22 s)
   al conmutar. El OTA a 1.1.3 se hizo con un relé conmutando y volvió solo tras reiniciar.
 - Antes (v1.0.6, en banco): **en la LAN, publicando.** OTA automático verificado dos veces
