@@ -113,10 +113,12 @@
   - **`leds` en su propio tópico retenido (`stc1000/leds`):** sale con el latido solo si cambió, y en el primero de cada conexión. En el server, la ACL del usuario `stc1000` lo permite.
   - **`LOG` en pedazos de 240 B** (256 B con la cabecera) separados 250 ms. Los de 400 B iban en 2 segmentos.
   - Siguen MSS 320, keepalive 30 s, 11b y 15 dBm.
+  - **21:51-21:57, apagón del enlace** (hasta 100 % de pérdida, aun en los pings de 56 B): un corte a las 21:51:29 y reconexión a las 21:58:10. Después anduvo estable hasta el OTA a 1.2.12, aun con ratos de 30-100 % de pérdida (22:21, 23:07). Un apagón así no lo salva ningún keepalive.
 - v1.2.12: keepalive de 30 a 60 s.
   - **Por qué:** en un `LOG 1500` de prueba con v1.2.11 se perdieron dos pedazos y lwIP tardó 4 y 22 s en reenviarlos. Sin nada atrás no llegan los 3 ACK duplicados de la retransmisión rápida (y lwIP no tiene SACK), así que espera el temporizador. La traba de 47 s de las 16:35 fue lo mismo. Con 30 s el broker cortaba a los 45 s de silencio; con 60 s corta a los 90 s.
   - **Contra:** si el equipo muere, el `offline` del broker tarda hasta 90 s (la app igual lo da por caído a los 60 s sin datos en vivo). Del lado del ESP32, un enlace mudo se detecta en hasta 2 min.
   - **La confirmación del OTA queda en el log persistente** (`OTA: v1.2.12 confirmada`); antes solo salía por serie.
+  - **Verificado el 29/11.** El `CHECK` salió a las 23:44:27 y a las 23:45:09 la 1.2.12 ya estaba conectada (42 s); el broker la ve con `k60`. A los 120 s quedó `OTA: v1.2.12 confirmada` en el log. Un `LOG 1000` llegó entero en 2 s, en pedazos de 256 B.
 - **Pendiente:**
   - prueba controlada en el medio, 3 min cada una: celular en modo avión (solo el cuerpo), YouTube por 5 GHz con datos y Bluetooth apagados, y YouTube solo por datos móviles;
   - sin nadie en el medio: luces del acuario apagadas y, aparte, el equipo de frío apagado;
