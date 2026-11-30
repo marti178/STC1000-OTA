@@ -341,7 +341,7 @@ static void confirmarFirmware() {
   p.putUChar("boots", 0);
   p.end();
   firmwarePendiente = false;
-  Serial.println("OTA: firmware nuevo confirmado");
+  logEvento("OTA: v%s confirmada", FIRMWARE_VERSION);   // en el log persistente: se ve con LOG
 }
 
 static void revisarRollback() {
@@ -662,7 +662,7 @@ uint8_t  cortesRapidos = 0;
 
 // Lo grande (info, historial) se manda un rato despues de conectar, no en la rafaga inicial:
 // con el enlace justo, un segmento TCP grande que no pasa traba todo lo que viene atras
-// (incluido el keepalive) y el broker corta a los 45 s.
+// (incluido el keepalive) y el broker corta (a los 45 s con keepalive 30; desde v1.2.12, a los 90 s).
 const uint32_t HIST_TRAS_CONECTAR_MS = 60UL * 1000;
 
 static bool anotarCorteMqtt() { return cortesRapidos <= 5 || cortesRapidos % 10 == 0; }
@@ -931,7 +931,7 @@ static bool consultarVersion(String& version, String& sha, uint32_t& tam) {
   HTTPClient http;
   prepararHttp(cli, http);
   // La consulta bloquea el loop: con timeouts cortos el peor caso (~30 s) queda por
-  // debajo de los 45 s en que el broker da por muerto al cliente (keepalive 30 s)
+  // debajo de los 90 s en que el broker da por muerto al cliente (1,5 x keepalive de 60 s)
   cli.setHandshakeTimeout(12);
   http.setConnectTimeout(8000);
   http.setTimeout(8000);
@@ -1622,7 +1622,14 @@ void setup() {
   wifiTls.setHandshakeTimeout(15);
   mqtt.setCallback(alRecibir);
   mqtt.setBufferSize(2560);      // el historial de 24 h ocupa ~1,8 KB
-  mqtt.setKeepAlive(30);
+  // Keepalive 60 s: el broker corta a los 90 s (1,5 x keepalive) sin recibir nada. Con 30
+  // cortaba a los 45 s, y un segmento perdido sin nada atras espera la retransmision por
+  // tiempo de lwIP (no hay SACK, y la rapida pide 3 ACK duplicados): el 29/11 se vieron
+  // esperas de 4, 22 y 47 s, y la de 47 corto la conexion. Contra: si el equipo muere, el
+  // "offline" del broker tarda hasta 90 s (la app igual lo da por caido a los 60 s sin datos),
+  // y de este lado un enlace mudo se detecta en hasta 2 min (PINGREQ a los 60 s sin recibir
+  // nada, y corte si en otros 60 s no llega el PINGRESP).
+  mqtt.setKeepAlive(60);
   mqtt.setSocketTimeout(4);
 
   // Watchdog del loop: 30 s (el de fabrica es 5 s). Con el enlace WiFi muriendo, un

@@ -107,12 +107,16 @@
     - no fijar la tasa ni volver a b/g/n;
     - no cambiar el canal sin medir junto al ESP32 (si se cambia, al 6);
     - que la solución de fondo es una antena mejor.
-  - **Keepalive: queda en 30 s.** Con 15 s el broker corta a los 22,5 s de silencio, y el hueco de 23 s de las 15:40 habría sido un corte.
+  - **Keepalive: no se baja.** Con 15 s el broker cortaría a los 22,5 s de silencio, y el hueco de 23 s de las 15:40 habría sido un corte. En v1.2.12 se sube a 60 s (ver abajo).
 - v1.2.11: el `info` vuelve a un solo segmento TCP.
   - **`info` sin `leds`:** ~210 B con la cabecera MQTT, contra ~310 B antes.
   - **`leds` en su propio tópico retenido (`stc1000/leds`):** sale con el latido solo si cambió, y en el primero de cada conexión. En el server, la ACL del usuario `stc1000` lo permite.
   - **`LOG` en pedazos de 240 B** (256 B con la cabecera) separados 250 ms. Los de 400 B iban en 2 segmentos.
   - Siguen MSS 320, keepalive 30 s, 11b y 15 dBm.
+- v1.2.12: keepalive de 30 a 60 s.
+  - **Por qué:** en un `LOG 1500` de prueba con v1.2.11 se perdieron dos pedazos y lwIP tardó 4 y 22 s en reenviarlos. Sin nada atrás no llegan los 3 ACK duplicados de la retransmisión rápida (y lwIP no tiene SACK), así que espera el temporizador. La traba de 47 s de las 16:35 fue lo mismo. Con 30 s el broker cortaba a los 45 s de silencio; con 60 s corta a los 90 s.
+  - **Contra:** si el equipo muere, el `offline` del broker tarda hasta 90 s (la app igual lo da por caído a los 60 s sin datos en vivo). Del lado del ESP32, un enlace mudo se detecta en hasta 2 min.
+  - **La confirmación del OTA queda en el log persistente** (`OTA: v1.2.12 confirmada`); antes solo salía por serie.
 - **Pendiente:**
   - prueba controlada en el medio, 3 min cada una: celular en modo avión (solo el cuerpo), YouTube por 5 GHz con datos y Bluetooth apagados, y YouTube solo por datos móviles;
   - sin nadie en el medio: luces del acuario apagadas y, aparte, el equipo de frío apagado;
@@ -132,7 +136,7 @@
   - Hipótesis abiertas (segunda opinión): ruido del equipo del acuario (driver de luces, bomba)
     por aire o por la línea; armado que desafina la antena (cables, sonda en el agua); bobinas de
     los relés colgando del 5V alimentado al revés por el LDO.
-- **En el equipo: v1.2.11 (29/11), instalado en el acuario, 15 dBm, 802.11b; en el server, MSS 320.** Noche del 21 al 22 en 802.11b: 11 h sin un corte del MQTT (01:42 a 12:47), ping 0,2-0,5 % de pérdida por hora. Los únicos cortes y reinicios fueron por pedir el LOG. El frío estuvo prendido toda la noche y la temperatura no bajó de 29 °C (revisar el equipo de frío). (Antes, v1.1.3 con 8,5 dBm:) Prueba de relés (2026-11-21 01:05-01:12):
+- **En el equipo: v1.2.12 (29/11), instalado en el acuario, 15 dBm, 802.11b, keepalive 60 s; en el server, MSS 320.** Noche del 21 al 22 en 802.11b: 11 h sin un corte del MQTT (01:42 a 12:47), ping 0,2-0,5 % de pérdida por hora. Los únicos cortes y reinicios fueron por pedir el LOG. El frío estuvo prendido toda la noche y la temperatura no bajó de 29 °C (revisar el equipo de frío). (Antes, v1.1.3 con 8,5 dBm:) Prueba de relés (2026-11-21 01:05-01:12):
   ~6 conmutaciones sin reinicios ni cortes del MQTT; el ping tiene cortes de 1 a 5 s (hasta 22 s)
   al conmutar. El OTA a 1.1.3 se hizo con un relé conmutando y volvió solo tras reiniciar.
 - Antes (v1.0.6, en banco): **en la LAN, publicando.** OTA automático verificado dos veces

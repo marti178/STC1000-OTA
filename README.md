@@ -51,7 +51,7 @@ Comandos del monitor serie: `s` (estado), `m` (matriz de pares), `r` (captura cr
 
 | Tópico | Contenido | Retenido |
 |---|---|---|
-| `stc1000/estado` | `online` / `offline` (last will) | sí |
+| `stc1000/estado` | `online` / `offline` (last will: el broker lo publica tras 1,5 × keepalive sin noticias del equipo, 90 s desde v1.2.12) | sí |
 | `stc1000/temperatura` | ej. `27.3`, solo si el display muestra un número; si no (LLL, HHH, sin lectura) se publica **vacío** (borra el retenido) | sí |
 | `stc1000/display` | ej. `27.3 C`, `LLL`, `sin lectura` | sí |
 | `stc1000/firmware` | versión | sí |
