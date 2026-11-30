@@ -13,4 +13,5 @@ table ip mqtt_mss {
 	}
 }
 # 320 y no 536: con ping desde el server (29/11, 11b, 15 dBm) se pierden ~3 % de 56 B, ~9 % de
-# 500 B (picos de 70 %) y ~30 % de 1400 B. 320 deja el info (~304 B) en un solo segmento.
+# 500 B (picos de 70 %) y ~30 % de 1400 B. Con 320 el ESP32 manda segmentos de hasta 304 B:
+# desde v1.2.11 el info (~210 B) y cada pedazo del LOG (256 B) entran en uno solo.

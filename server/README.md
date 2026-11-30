@@ -60,7 +60,7 @@ repo, en la PC del usuario, y en `include/secrets.h` (ignorado por git).
 
 | Usuario | Quién | Por dónde | Puede publicar | Puede leer |
 |---|---|---|---|---|
-| `stc1000` | ESP32 | solo 1883 (LAN/Tailscale) | `stc1000/` + `estado`, `temperatura`, `display`, `info`, `firmware`, `historial`, `salidas`, `ota`, `diag`, `log`, `comando` (un retenido vacío para borrar el comando ya ejecutado); `homeassistant/#` (sin uso desde v1.2.9) | solo `stc1000/comando` |
+| `stc1000` | ESP32 | solo 1883 (LAN/Tailscale) | `stc1000/` + `estado`, `temperatura`, `display`, `info`, `leds` (desde v1.2.11), `firmware`, `historial`, `salidas`, `ota`, `diag`, `log`, `comando` (un retenido vacío para borrar el comando ya ejecutado); `homeassistant/#` (sin uso desde v1.2.9) | solo `stc1000/comando` |
 | `celular` | App Android | 1883 y Funnel (8443) | solo `stc1000/comando` | `stc1000/#` |
 | `historial` | Servicio `stc1000-historial` (en el server) | 1883 (localhost) | solo `stc1000/historial_largo` | solo `stc1000/historial` |
 

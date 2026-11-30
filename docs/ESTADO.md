@@ -1,6 +1,6 @@
 # Estado del proyecto
 
-Última actualización: 2026-11-21 (noche).
+Última actualización: 2026-11-29 (noche).
 
 ## Hecho y verificado
 
@@ -95,6 +95,29 @@
   - **Verificado el 29/11.** El OTA de 1.2.8 a 1.2.9 tardó 27 s. El SYN-ACK sale con `mss 536` y el segmento más grande del ESP32 pasó de 869 a 304 bytes. Después se bajó a 320: con 536, los pings de 500 B todavía perdían ~9 % (picos de 70 %), contra ~3 % los de 56 B y ~30 % los de 1400 B. Con `PROTO B` y `TX 15` quedaron guardados 11b y 15 dBm.
   - **Monitor por minuto** en `/var/tmp/stc_mon/mon.log` del server, 72 h, sin claves. Registra pings al router y al ESP32 de 56, 500 y 1400 bytes, timeouts del broker y el WiFi del server.
 - v1.2.10: `PROTO` espera 0,5 s antes de soltar el WiFi. Si no, el retenido vacío que borra el comando no llegaba al broker; al reconectar volvía el mismo `PROTO` y se repetía en bucle (10 vueltas en 30 s con v1.2.9).
+- **Pruebas del 29/11 a la tarde, con MSS 320:**
+  - **16:19-16:23, el usuario en el medio con el celular** (YouTube por 5 GHz): se perdía hasta el 88 % de los pings de 1400 B, pero el MQTT no se cortó.
+  - **16:34-16:48, colapso.** Se perdía el 60-100 % de los pings chicos y hubo 4 cortes de MQTT (16:35 y 16:46 por keepalive, 16:38 después de pedir un `LOG` de 2 KB, 16:39 conexión perdida). De 16:39:30 a 16:42 no pudo reconectar: el CONNECT no pasaba. El de 16:35 fue el segundo segmento del `info` (~310 B, iba en 2), trabado 47 s.
+  - El RSSI quedó casi normal (−64 a −72): no parece el cuerpo tapando la señal. El RSSI no mide interferencia ni cómo llega al router lo que manda el ESP32. Siguió ~12 min después de que el usuario se corrió y terminó de golpe.
+  - **Descartado:** la carga del router por 5 GHz (descargas desde el server: limpio), el celular usando la red de 2,4 GHz (3 min de reels en el medio: limpio), Bluetooth y microondas (no había).
+  - **Escaneo desde el server:** un vecino en el canal 11 llega a −49 dBm. En el 1 hay tres redes con 41-92 % de uso. El router no anuncia su carga (BSS Load).
+  - **Debate Codex / Antigravity:** no hay causa probada. Puede ser algo externo en el canal 11 sobre una placa con poco margen, o el cuerpo y el celular; hay que repetir. Coinciden en:
+    - mantener el MSS 320;
+    - sacar `leds` del `info` y mandar el `LOG` en pedazos chicos;
+    - no fijar la tasa ni volver a b/g/n;
+    - no cambiar el canal sin medir junto al ESP32 (si se cambia, al 6);
+    - que la solución de fondo es una antena mejor.
+  - **Keepalive: queda en 30 s.** Con 15 s el broker corta a los 22,5 s de silencio, y el hueco de 23 s de las 15:40 habría sido un corte.
+- v1.2.11: el `info` vuelve a un solo segmento TCP.
+  - **`info` sin `leds`:** ~210 B con la cabecera MQTT, contra ~310 B antes.
+  - **`leds` en su propio tópico retenido (`stc1000/leds`):** sale con el latido solo si cambió, y en el primero de cada conexión. En el server, la ACL del usuario `stc1000` lo permite.
+  - **`LOG` en pedazos de 240 B** (256 B con la cabecera) separados 250 ms. Los de 400 B iban en 2 segmentos.
+  - Siguen MSS 320, keepalive 30 s, 11b y 15 dBm.
+- **Pendiente:**
+  - prueba controlada en el medio, 3 min cada una: celular en modo avión (solo el cuerpo), YouTube por 5 GHz con datos y Bluetooth apagados, y YouTube solo por datos móviles;
+  - sin nadie en el medio: luces del acuario apagadas y, aparte, el equipo de frío apagado;
+  - escaneo con el celular pegado a la caja;
+  - según eso, canal 6 y/o antena externa (el mod con antena de notebook en la Super Mini o una placa C3 con u.FL).
 - **Router: 2,4 GHz del canal 1 (6 vecinos) al 11, 20 MHz** (2026-11-21).
 - **Diagnóstico 220 V / acuario (2026-11-21):**
   - Con v1.1.9 a 220 V en la mesa no asociaba (AUTH_EXPIRE, 4WAY_HANDSHAKE_TIMEOUT); por USB
@@ -109,7 +132,7 @@
   - Hipótesis abiertas (segunda opinión): ruido del equipo del acuario (driver de luces, bomba)
     por aire o por la línea; armado que desafina la antena (cables, sonda en el agua); bobinas de
     los relés colgando del 5V alimentado al revés por el LDO.
-- **En el equipo: v1.2.10 (29/11), instalado en el acuario, 15 dBm, 802.11b; en el server, MSS 320.** Noche del 21 al 22 en 802.11b: 11 h sin un corte del MQTT (01:42 a 12:47), ping 0,2-0,5 % de pérdida por hora. Los únicos cortes y reinicios fueron por pedir el LOG. El frío estuvo prendido toda la noche y la temperatura no bajó de 29 °C (revisar el equipo de frío). (Antes, v1.1.3 con 8,5 dBm:) Prueba de relés (2026-11-21 01:05-01:12):
+- **En el equipo: v1.2.11 (29/11), instalado en el acuario, 15 dBm, 802.11b; en el server, MSS 320.** Noche del 21 al 22 en 802.11b: 11 h sin un corte del MQTT (01:42 a 12:47), ping 0,2-0,5 % de pérdida por hora. Los únicos cortes y reinicios fueron por pedir el LOG. El frío estuvo prendido toda la noche y la temperatura no bajó de 29 °C (revisar el equipo de frío). (Antes, v1.1.3 con 8,5 dBm:) Prueba de relés (2026-11-21 01:05-01:12):
   ~6 conmutaciones sin reinicios ni cortes del MQTT; el ping tiene cortes de 1 a 5 s (hasta 22 s)
   al conmutar. El OTA a 1.1.3 se hizo con un relé conmutando y volvió solo tras reiniciar.
 - Antes (v1.0.6, en banco): **en la LAN, publicando.** OTA automático verificado dos veces

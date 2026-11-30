@@ -19,14 +19,16 @@
 //  stc1000/display      texto del display, ej. "27.3 C", "LLL" o "sin lectura" (retenido)
 //  stc1000/firmware     version del firmware (retenido)
 //  stc1000/info         JSON: ip, rssi, uptime, version, reconexiones, pares desconocidos (retenido)
+//  stc1000/leds         JSON de los LEDs auxiliares prendidos o parpadeando (retenido; sale con
+//                       el latido, solo si cambio y en el primero de cada conexion)
 //  stc1000/historial    JSON con las ultimas 24 h (retenido, cada 5 min):
 //                       {"paso_s":300,"fin":<epoch de la ultima muestra>,"t":[..., null, ...]}
 //  stc1000/ota          avance de la actualizacion (no retenido)
 //  stc1000/comando      ENTRADA: CHECK (buscar version nueva), OTA (forzar), REBOOT, MATRIZ
 //  stc1000/salidas      JSON {"calor":"on|parpadea|off","frio":...} segun LEDs Heat/Cool (retenido)
 //                       comando "TX <dBm>": potencia WiFi (se guarda en la flash)
-//  stc1000/log          respuesta a LOG: ultimas ~6 KB del log persistente (LOGBORRAR lo borra);
-//                       "LOG <bytes> <saltear>" pagina hacia atras
+//  stc1000/log          respuesta a LOG: ultimas ~6 KB del log persistente, en pedazos de 240 B
+//                       (LOGBORRAR lo borra); "LOG <bytes> <saltear>" pagina hacia atras
 //  stc1000/diag         respuesta a MATRIZ: por mil de cada par activo (5 tandas de 1 s)
 //
 // CONFIGURACION (WiFi y MQTT): se guarda en la flash del ESP32 (NVS), que el OTA
@@ -635,7 +637,7 @@ PubSubClient     mqtt(wifiClient);
 
 static bool mqttConTls() { return cfg.mqttPort == 8883 || cfg.mqttPort == 8443; }
 String       clientId;
-String       tEstado, tTemp, tDisplay, tInfo, tFirmware, tHist, tOta, tComando, tSalidas;
+String       tEstado, tTemp, tDisplay, tInfo, tFirmware, tHist, tOta, tComando, tSalidas, tLeds;
 
 bool     sinWifi = true;          // no hay WiFi (al arrancar todavia no conecto)
 uint32_t tWifiPerdido = 0;        // desde cuando no hay WiFi
@@ -669,6 +671,7 @@ String   pubTexto;                // ultimo display publicado
 float    pubTemp = NAN;           // ultima temperatura publicada
 uint32_t tPubInfo = 0, tPubValores = 0, tPubCambio = 0, tPubSalidas = 0;
 String   pubSalidas;              // ultimo JSON de salidas publicado
+String   pubLeds;                 // ultimo JSON de LEDs publicado ("" = publicar en el proximo latido)
 const uint32_t CAMBIO_MIN_MS = 5000;   // no publicar cambios mas seguido que esto
                                        // (en el limite, ej. 29.15, el display salta 29.1/29.2)
 
@@ -734,6 +737,10 @@ const uint32_t LECTURA_VIEJA_MS     = 30UL * 1000;       // sin lectura estable 
 extern uint8_t protoActual;                 // definidos mas abajo (prueba de protocolo)
 static const char* nombreProto(uint8_t p);
 
+// Latido para la app (~210 B con la cabecera MQTT). Tiene que entrar en un solo segmento TCP:
+// el server fija MSS 320 y el ESP32 manda segmentos de hasta 304 B. Hasta v1.2.10 llevaba
+// tambien los LEDs (~310 B, 2 segmentos), y ese segundo pedazo fue lo que quedo trabado 47 s
+// el 29/11 a las 16:35 hasta que el broker corto. Los LEDs van ahora en publicarLeds().
 static void publicarInfo() {
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"rssi\":" + String(WiFi.RSSI()) +
              ",\"uptime\":" + String(millis() / 1000) +
@@ -744,8 +751,17 @@ static void publicarInfo() {
              ",\"indicador\":" + (hayEstable && estable.indicador ? "true" : "false") +
              ",\"tx_dbm\":" + String(cfg.txCuartos / 4.0f, 2) +
              ",\"proto\":\"" + nombreProto(protoActual) + "\"" +
-             ",\"cortes_rapidos\":" + String(cortesRapidos) +
-             ",\"leds\":{";
+             ",\"cortes_rapidos\":" + String(cortesRapidos) + "}";
+  mqtt.publish(tInfo.c_str(), j.c_str(), true);
+  tPubInfo = millis();
+}
+
+// LEDs auxiliares prendidos o parpadeando (los apagados no van), ej.
+// {"punto de grados +6/-4":"on","Cool +6/-7":"parpadea"}. Retenido. Se llama con el latido y
+// solo publica si cambio desde lo ultimo publicado (a lo sumo uno cada LATIDO_MS); al conectar
+// se vacia pubLeds para que el primer latido de cada conexion lo vuelva a mandar.
+static void publicarLeds() {
+  String j = "{";
   bool primero = true;
   for (int i = AUX_INI; i < N_LEDS; i++) {
     const char* e = auxEstado(i);
@@ -754,9 +770,9 @@ static void publicarInfo() {
     primero = false;
     j += "\"" + String(MAPA[i].nombre) + " +" + String(MAPA[i].an) + "/-" + String(MAPA[i].ca) + "\":\"" + e + "\"";
   }
-  j += "}}";
-  mqtt.publish(tInfo.c_str(), j.c_str(), true);
-  tPubInfo = millis();
+  j += "}";
+  if (j == pubLeds) return;
+  if (mqtt.publish(tLeds.c_str(), j.c_str(), true)) pubLeds = j;
 }
 
 static void publicarHistorial() {
@@ -853,6 +869,7 @@ static void conectarMqtt() {
     publicarValores(true);
     publicarSalidas(true);
     tPubInfo = millis();
+    pubLeds = "";                 // los LEDs salen con el primer latido de esta conexion
     histNuevo = histLen > 0;
   } else {
     // estado 4/5 = usuario o clave incorrectos / no autorizado
@@ -1119,19 +1136,24 @@ static void publicarMatriz() {
   }
 }
 
-// Publica las ultimas ~6 KB del log en <prefijo>/log, en pedazos de ~1,5 KB (no retenido)
-// Pedazos chicos: con el enlace con perdidas (visto en el acuario en 802.11b) una escritura
-// grande trababa el socket; WiFiClient reintenta ~10 s por escritura y 4 pedazos de 1,5 KB
-// pasaban los 30 s del watchdog (3 reinicios la noche del 21/11, siempre justo tras un LOG).
-// Ahora: 400 bytes, se alimenta el watchdog entre pedazos y se corta al primer fallo.
+// Publica las ultimas ~6 KB del log en <prefijo>/log, en pedazos chicos (no retenido).
+// Con el enlace con perdidas una escritura grande traba el socket: WiFiClient reintenta ~10 s
+// por escritura, y los pedazos de 1,5 KB pasaban los 30 s del watchdog (3 reinicios la noche
+// del 21/11, siempre justo tras un LOG). Desde v1.2.4 se alimenta el watchdog entre pedazos y
+// se corta al primer fallo. Desde v1.2.11 los pedazos son de LOG_PEDAZO bytes (+16 de cabecera
+// MQTT): con el MSS 320 del server, cada uno entra en un solo segmento TCP. Los de 400 B iban
+// en 2, y un LOG de 2 KB pedido en pleno colapso del 29/11 lo empeoro. 6 KB tardan ~7 s.
+const unsigned LOG_PEDAZO   = 240;
+const uint32_t LOG_PAUSA_MS = 250;   // entre pedazos, con mqtt.loop(): sin rafagas
+
 static void publicarLog(unsigned bytes, unsigned saltear = 0) {
   if (!mqtt.connected()) return;
   size_t total = 0;
   String l = leerLog(bytes, saltear, &total);
   String t = cfg.prefijo + "/log";
   uint32_t t0 = millis();
-  for (unsigned i = 0; i < l.length(); i += 400) {
-    String parte = l.substring(i, min((unsigned)l.length(), i + 400));
+  for (unsigned i = 0; i < l.length(); i += LOG_PEDAZO) {
+    String parte = l.substring(i, min((unsigned)l.length(), i + LOG_PEDAZO));
     bool ok = mqtt.publish(t.c_str(), parte.c_str());
     esp_task_wdt_reset();
     if (!ok || !mqtt.connected() || millis() - t0 > 20000) {
@@ -1140,7 +1162,7 @@ static void publicarLog(unsigned bytes, unsigned saltear = 0) {
       return;
     }
     mqtt.loop();
-    delay(100);
+    delay(LOG_PAUSA_MS);
   }
   char fin[96];
   snprintf(fin, sizeof(fin), "--- fin del log (salteados %u de %u bytes desde el final) ---",
@@ -1405,6 +1427,7 @@ static void mantenerRed() {
       // llegar despues del "online" nuevo y dejar "offline" retenido
       mqtt.publish(tEstado.c_str(), "online", true);
       publicarInfo();
+      publicarLeds();
     }
     bool republicar = millis() - tPubValores > REPUBLICAR_MS;
     publicarValores(republicar);
@@ -1560,6 +1583,7 @@ void setup() {
   tOta      = cfg.prefijo + "/ota";
   tComando  = cfg.prefijo + "/comando";
   tSalidas  = cfg.prefijo + "/salidas";
+  tLeds     = cfg.prefijo + "/leds";
 
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("stc1000");

@@ -7,6 +7,7 @@ topic write stc1000/estado
 topic write stc1000/temperatura
 topic write stc1000/display
 topic write stc1000/info
+topic write stc1000/leds
 topic write stc1000/firmware
 topic write stc1000/historial
 topic write stc1000/salidas
